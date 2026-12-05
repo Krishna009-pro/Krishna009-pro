@@ -33,10 +33,31 @@ jobs:
           python scripts/make_info_card.py
           python scripts/generate_profile_banners.py
 
+      - name: Refresh contribution card cache key
+        run: |
+          python - <<'PY'
+          import json
+          import re
+          from pathlib import Path
+
+          generated_at = json.loads(Path("data/contributions.json").read_text())["generated_at"]
+          version = generated_at.replace("-", "").replace(":", "")
+          readme = Path("README.md")
+          content, replacements = re.subn(
+              r'(\./assets/profile-3d-contrib\.svg\?v=)[^"]+',
+              lambda match: match.group(1) + version,
+              readme.read_text(),
+              count=1,
+          )
+          if replacements != 1:
+              raise SystemExit("profile contribution card URL was not found")
+          readme.write_text(content)
+          PY
+
       - name: Commit if changed
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/contributions.json contrib-heatmap.svg agentic-systems.svg assets/
+          git add README.md data/contributions.json contrib-heatmap.svg agentic-systems.svg assets/
           git diff --staged --quiet || git commit -m "chore: refresh contribution graph and profile cards"
           git push
