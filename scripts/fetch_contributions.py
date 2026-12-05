@@ -3,9 +3,10 @@
 Scrape real daily contribution counts from GitHub's public, unauthenticated
 contributions endpoint (the same fragment the profile page itself uses) and
 write data/contributions.json with the raw days plus derived stats
-(current streak, longest streak, best day, monthly totals).
+(current streak, longest streak, best day, monthly totals, and public
+repository stars).
 
-No token, no auth, no GraphQL -- just the public HTML GitHub already serves.
+No token or GraphQL -- just public GitHub endpoints.
 Run daily by .github/workflows/update-profile-art.yml.
 """
 import datetime
@@ -49,6 +50,28 @@ def fetch_days():
 
     days.sort(key=lambda d: d["date"])
     return days
+
+
+def fetch_stars():
+    url = f"https://api.github.com/users/{USERNAME}/repos"
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "profile-readme-bot/1.0",
+    }
+    stars = 0
+    params = {"type": "owner", "per_page": 100}
+
+    while url:
+        resp = requests.get(url, params=params, headers=headers, timeout=30)
+        resp.raise_for_status()
+        repos = resp.json()
+        if not isinstance(repos, list):
+            raise ValueError("GitHub repository API returned an unexpected response")
+        stars += sum(repo["stargazers_count"] for repo in repos)
+        url = resp.links.get("next", {}).get("url")
+        params = None
+
+    return stars
 
 
 def compute_current_streak(days):
@@ -115,9 +138,11 @@ def build_data(days):
 if __name__ == "__main__":
     days = fetch_days()
     data = build_data(days)
+    data["stars"] = fetch_stars()
     os.makedirs(os.path.dirname(OUT_PATH), exist_ok=True)
     with open(OUT_PATH, "w") as f:
         json.dump(data, f, indent=2)
     print(f"wrote {OUT_PATH}: {data['total_contributions']} contributions, "
+          f"{data['stars']} stars, "
           f"current streak {data['current_streak']['length']}, "
           f"longest streak {data['longest_streak']['length']}")

@@ -55,6 +55,7 @@ PALETTE = {
 def build_3d_svg(data):
     days = data.get("days", [])
     total = data.get("total_contributions", 819)
+    stars = data.get("stars", 0)
     rng = data.get("range", {"start": "2025-09-14", "end": "2026-09-13"})
 
     # Organize days into 53 weeks x 7 days
@@ -279,7 +280,7 @@ def build_3d_svg(data):
                  f'{total:,} <tspan font-weight="400" fill="{MUTED}">contributions</tspan></text>')
 
     parts.append(f'<text x="{stat_x + 200}" y="{stat_y}" font-size="13" font-weight="700" fill="{GOLD}">'
-                 f'&#9733; 135 <tspan font-weight="400" fill="{MUTED}">stars</tspan></text>')
+                 f'&#9733; {stars:,} <tspan font-weight="400" fill="{MUTED}">stars</tspan></text>')
 
     parts.append(f'<text x="{stat_x + 320}" y="{stat_y}" font-size="13" font-weight="700" fill="{CYAN}">'
                  f'&#9903; 24 <tspan font-weight="400" fill="{MUTED}">forks</tspan></text>')
