@@ -42,6 +42,41 @@ def get_level(count):
     return 4
 
 
+def get_language_distribution(language_bytes, limit=5):
+    ranked = sorted(language_bytes.items(), key=lambda item: item[1], reverse=True)
+    top = ranked[:limit]
+    other_bytes = sum(size for _, size in ranked[limit:])
+    entries = top + ([("Other", other_bytes)] if other_bytes else [])
+    total = sum(size for _, size in entries)
+    if not total:
+        return []
+
+    exact_pcts = [size * 100 / total for _, size in entries]
+    pcts = [math.floor(pct) for pct in exact_pcts]
+    remainder = 100 - sum(pcts)
+    for i in sorted(
+        range(len(pcts)), key=lambda index: exact_pcts[index] - pcts[index], reverse=True
+    )[:remainder]:
+        pcts[i] += 1
+
+    colors = {
+        "Python": "#3572A5",
+        "JavaScript": "#f1e05a",
+        "TypeScript": "#3178c6",
+        "HTML": "#e34c26",
+        "CSS": "#563d7c",
+        "C++": "#f34b7d",
+        "Shell": "#89e051",
+        "Jupyter Notebook": "#DA5B0B",
+        "Java": "#b07219",
+        "Other": "#64748b",
+    }
+    return [
+        (name, pct, colors.get(name, "#64748b"))
+        for (name, _), pct in zip(entries, pcts)
+    ]
+
+
 # Color shading for top, left, right faces of each block
 PALETTE = {
     0: {"top": "#161b22", "left": "#10141a", "right": "#0d1117", "h": 0},
@@ -56,6 +91,7 @@ def build_3d_svg(data):
     days = data.get("days", [])
     total = data.get("total_contributions", 819)
     stars = data.get("stars", 0)
+    forks = data.get("forks", 0)
     rng = data.get("range", {"start": "2025-09-14", "end": "2026-09-13"})
 
     # Organize days into 53 weeks x 7 days
@@ -167,13 +203,15 @@ def build_3d_svg(data):
     # =========================================================================
     rcx, rcy = 730, 160
     r_max = 68
+    activity = data.get("activity", {})
     radar_axes = [
-        ("Commit", 0.94),
-        ("Issue", 0.45),
-        ("PullReq", 0.58),
-        ("Review", 0.35),
-        ("Repo", 0.72)
+        ("Commit", activity.get("commits", 0)),
+        ("Issue", activity.get("issues", 0)),
+        ("PullReq", activity.get("pull_requests", 0)),
+        ("Review", activity.get("reviews", 0)),
+        ("Repo", activity.get("repositories", 0)),
     ]
+    max_activity = max((value for _, value in radar_axes), default=0)
     num_axes = len(radar_axes)
 
     # Concentric rings
@@ -188,7 +226,8 @@ def build_3d_svg(data):
 
     # Axis spokes and labels
     poly_pts = []
-    for a_i, (ax_name, val_frac) in enumerate(radar_axes):
+    for a_i, (ax_name, value) in enumerate(radar_axes):
+        val_frac = math.log1p(value) / math.log1p(max_activity) if max_activity else 0
         angle = -math.pi / 2 + a_i * (2 * math.pi / num_axes)
         # spoke line
         spk_x = rcx + r_max * math.cos(angle)
@@ -208,12 +247,13 @@ def build_3d_svg(data):
             anchor = "start"
         elif math.cos(angle) < -0.3:
             anchor = "end"
-        parts.append(f'<text x="{lbl_x:.1f}" y="{lbl_y:.1f}" fill="{MUTED}" font-size="9.5" font-weight="600" text-anchor="{anchor}">{ax_name}</text>')
+        parts.append(f'<text x="{lbl_x:.1f}" y="{lbl_y:.1f}" fill="{MUTED}" font-size="9.5" font-weight="600" text-anchor="{anchor}">{ax_name} {value:,}</text>')
 
     # Radar filled polygon
     parts.append(f'<polygon points="{" ".join(poly_pts)}" fill="url(#radar-fill)" stroke="{GREEN}" stroke-width="1.8"/>')
     for pt in poly_pts:
         parts.append(f'<circle cx="{pt.split(",")[0]}" cy="{pt.split(",")[1]}" r="2.8" fill="{GREEN}"/>')
+    parts.append(f'<text x="{rcx}" y="{rcy + r_max + 39}" fill="{MUTED}" font-size="8" text-anchor="middle">PUBLIC ACTIVITY / LOG SCALE</text>')
 
     # =========================================================================
     # Bottom Left: Language Distribution Donut Chart & Legend
@@ -221,14 +261,7 @@ def build_3d_svg(data):
     dcx, dcy = 100, 345
     r_out, r_in = 46, 28
 
-    langs = [
-        ("Python", 54, "#3572A5"),
-        ("JavaScript", 18, "#f1e05a"),
-        ("TypeScript", 12, "#3178c6"),
-        ("C++", 8, "#f34b7d"),
-        ("Shell", 5, "#89e051"),
-        ("Other", 3, "#64748b")
-    ]
+    langs = get_language_distribution(data.get("languages", {}))
 
     total_pct = sum(pct for _, pct, _ in langs)
     cum_angle = -math.pi / 2
@@ -259,7 +292,7 @@ def build_3d_svg(data):
 
     # Donut center text
     parts.append(f'<text x="{dcx}" y="{dcy - 2}" fill="{TEXT}" font-size="10.5" font-weight="700" text-anchor="middle">LANGS</text>')
-    parts.append(f'<text x="{dcx}" y="{dcy + 11}" fill="{CYAN}" font-size="8" text-anchor="middle">TOP 6</text>')
+    parts.append(f'<text x="{dcx}" y="{dcy + 11}" fill="{CYAN}" font-size="8" text-anchor="middle">TOP 5</text>')
 
     # Donut Legend (Right of Donut)
     leg_x = 168
@@ -283,7 +316,7 @@ def build_3d_svg(data):
                  f'&#9733; {stars:,} <tspan font-weight="400" fill="{MUTED}">stars</tspan></text>')
 
     parts.append(f'<text x="{stat_x + 320}" y="{stat_y}" font-size="13" font-weight="700" fill="{CYAN}">'
-                 f'&#9903; 24 <tspan font-weight="400" fill="{MUTED}">forks</tspan></text>')
+                 f'&#9903; {forks:,} <tspan font-weight="400" fill="{MUTED}">forks</tspan></text>')
 
     parts.append("</svg>")
     return "".join(parts)

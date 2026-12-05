@@ -20,6 +20,7 @@ from bs4 import BeautifulSoup
 
 USERNAME = os.environ.get("GH_PROFILE_USER", "Krishna009-pro")
 URL = f"https://github.com/users/{USERNAME}/contributions"
+GRAPHQL_URL = "https://api.github.com/graphql"
 OUT_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "contributions.json")
 
 
@@ -52,26 +53,95 @@ def fetch_days():
     return days
 
 
-def fetch_stars():
-    url = f"https://api.github.com/users/{USERNAME}/repos"
+def fetch_profile_stats(start, end):
+    end_exclusive = (
+        datetime.date.fromisoformat(end) + datetime.timedelta(days=1)
+    ).isoformat()
+    query = """
+    query($login: String!, $from: DateTime!, $to: DateTime!, $after: String) {
+      user(login: $login) {
+        contributionsCollection(from: $from, to: $to) {
+          totalCommitContributions
+          totalIssueContributions
+          totalPullRequestContributions
+          totalPullRequestReviewContributions
+          totalRepositoryContributions
+        }
+        repositories(first: 100, after: $after, ownerAffiliations: OWNER, privacy: PUBLIC) {
+          pageInfo { hasNextPage endCursor }
+          nodes {
+            stargazerCount
+            forkCount
+            languages(first: 100) {
+              edges { size node { name } }
+            }
+          }
+        }
+      }
+    }
+    """
     headers = {
         "Accept": "application/vnd.github+json",
         "User-Agent": "profile-readme-bot/1.0",
     }
     stars = 0
-    params = {"type": "owner", "per_page": 100}
+    forks = 0
+    languages = {}
+    activity = None
+    cursor = None
 
-    while url:
-        resp = requests.get(url, params=params, headers=headers, timeout=30)
+    while True:
+        resp = requests.post(
+            GRAPHQL_URL,
+            json={
+                "query": query,
+                "variables": {
+                    "login": USERNAME,
+                    "from": f"{start}T00:00:00Z",
+                    "to": f"{end_exclusive}T00:00:00Z",
+                    "after": cursor,
+                },
+            },
+            headers=headers,
+            timeout=30,
+        )
         resp.raise_for_status()
-        repos = resp.json()
-        if not isinstance(repos, list):
-            raise ValueError("GitHub repository API returned an unexpected response")
-        stars += sum(repo["stargazers_count"] for repo in repos)
-        url = resp.links.get("next", {}).get("url")
-        params = None
+        payload = resp.json()
+        if payload.get("errors"):
+            raise ValueError(f"GitHub GraphQL request failed: {payload['errors']}")
+        user = payload["data"]["user"]
+        if user is None:
+            raise ValueError(f"GitHub user {USERNAME} was not found")
+        if activity is None:
+            activity = user["contributionsCollection"]
 
-    return stars
+        repositories = user["repositories"]
+        for repo in repositories["nodes"]:
+            stars += repo["stargazerCount"]
+            forks += repo["forkCount"]
+            for language in repo["languages"]["edges"]:
+                name = language["node"]["name"]
+                languages[name] = languages.get(name, 0) + language["size"]
+
+        page_info = repositories["pageInfo"]
+        if not page_info["hasNextPage"]:
+            break
+        cursor = page_info["endCursor"]
+        if not cursor:
+            raise ValueError("GitHub GraphQL pagination did not return a cursor")
+
+    return {
+        "stars": stars,
+        "forks": forks,
+        "languages": languages,
+        "activity": {
+            "commits": activity["totalCommitContributions"],
+            "issues": activity["totalIssueContributions"],
+            "pull_requests": activity["totalPullRequestContributions"],
+            "reviews": activity["totalPullRequestReviewContributions"],
+            "repositories": activity["totalRepositoryContributions"],
+        },
+    }
 
 
 def compute_current_streak(days):
@@ -138,11 +208,11 @@ def build_data(days):
 if __name__ == "__main__":
     days = fetch_days()
     data = build_data(days)
-    data["stars"] = fetch_stars()
+    data.update(fetch_profile_stats(data["range"]["start"], data["range"]["end"]))
     os.makedirs(os.path.dirname(OUT_PATH), exist_ok=True)
     with open(OUT_PATH, "w") as f:
         json.dump(data, f, indent=2)
     print(f"wrote {OUT_PATH}: {data['total_contributions']} contributions, "
-          f"{data['stars']} stars, "
+          f"{data['stars']} stars, {data['forks']} forks, "
           f"current streak {data['current_streak']['length']}, "
           f"longest streak {data['longest_streak']['length']}")
